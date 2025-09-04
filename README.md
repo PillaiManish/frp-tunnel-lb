@@ -1,91 +1,49 @@
-# frp-tunnel-ingress
-// TODO(user): Add simple overview of use/purpose
+# TunnelLB: Kubernetes LoadBalancer controller using reverse proxy tunnels
+Expose any k8s Service with zero networking config to the public internet or any network outside the k8s cluster easily. Minimal Kubernetes Load Balancer Controller that works using [fast-reverse-proxy](https://github.com/fatedier/frp) tunnels.
 
-## Description
-// TODO(user): An in-depth paragraph about your project and overview of use
+Reverse proxy forwards public traffic from outside the cluster to service inside the cluster with no network configuration at all, just Kubernetes pods. Suitable for edge devices running k8s where cloud load balancers cannot be configured and or for networks where service provider's inbound configuration falls short.
 
-## Getting Started
+More details, coming soon! **FYI: implementation is buggy, do not use in production yet.**
 
-### Prerequisites
-- go version v1.20.0+
-- docker version 17.03+.
-- kubectl version v1.11.3+.
-- Access to a Kubernetes v1.11.3+ cluster.
+## How to quickly use this?
 
-### To Deploy on the cluster
-**Build and push your image to the location specified by `IMG`:**
+1. **Tunnel Infra**: Setup a VM (with public external IP, firewall allow traffic on all ports):
 
-```sh
-make docker-build docker-push IMG=<some-registry>/frp-tunnel-ingress:tag
+eg.
+```bash
+zone=asia-south1-a
+vm_type=e2-medium
+vm_name="frps-vm"
+
+frps_port="10240"
+frps_token="<put-your-fav-password>"
+
+gcloud compute instances create-with-container "${vm_name}" \
+    --project=openshift-gce-devel \
+    --zone=${zone} \
+    --machine-type=${vm_type} \
+    --image="projects/cos-cloud/global/images/cos-stable-109-17800-147-22" \
+    --boot-disk-size=10GB \
+    --boot-disk-type=pd-balanced \
+    --boot-disk-device-name=vm-disk \
+    --container-image="quay.io/swghosh/fast-reverse-proxy:latest" \
+    --container-restart-policy=always \
+    --container-arg=--bind-port=${frps_port} \
+    --container-arg=--kcp-bind-port=${frps_port} \
+    --container-arg=--token="${frps_token}"
 ```
 
-**NOTE:** This image ought to be published in the personal registry you specified. 
-And it is required to have access to pull the image from the working environment. 
-Make sure you have the proper permission to the registry if the above commands don’t work.
+2. **Tunnel Routing**: Run this inside a pod in the target Kubernetes cluster (it needs access to r/w Service, r/w Deployment, r/w ConfigMaps only):
 
-**Install the CRDs into the cluster:**
+```bash
+go install github.com/swghosh/frp-tunnel-lb
 
-```sh
-make install
+FRPS_SERVER_HOST="<vm-ip-or-host>" \
+ FRPS_SERVER_AUTH_KEY="<put-your-fav-password>" \
+ FRPS_SERVER_PORT="10240" \
+ FRP_IMAGE="quay.io/swghosh/fast-reverse-proxy:latest" \
+ FRP_EXPOSED_HOST="<vm-ip-or-host>" \
+ frp-tunnel-lb
 ```
 
-**Deploy the Manager to the cluster with the image specified by `IMG`:**
-
-```sh
-make deploy IMG=<some-registry>/frp-tunnel-ingress:tag
-```
-
-> **NOTE**: If you encounter RBAC errors, you may need to grant yourself cluster-admin 
-privileges or be logged in as admin.
-
-**Create instances of your solution**
-You can apply the samples (examples) from the config/sample:
-
-```sh
-kubectl apply -k config/samples/
-```
-
->**NOTE**: Ensure that the samples has default values to test it out.
-
-### To Uninstall
-**Delete the instances (CRs) from the cluster:**
-
-```sh
-kubectl delete -k config/samples/
-```
-
-**Delete the APIs(CRDs) from the cluster:**
-
-```sh
-make uninstall
-```
-
-**UnDeploy the controller from the cluster:**
-
-```sh
-make undeploy
-```
-
-## Contributing
-// TODO(user): Add detailed information on how you would like others to contribute to this project
-
-**NOTE:** Run `make help` for more information on all potential `make` targets
-
-More information can be found via the [Kubebuilder Documentation](https://book.kubebuilder.io/introduction.html)
-
-## License
-
-Copyright 2024.
-
-Licensed under the Apache License, Version 2.0 (the "License");
-you may not use this file except in compliance with the License.
-You may obtain a copy of the License at
-
-    http://www.apache.org/licenses/LICENSE-2.0
-
-Unless required by applicable law or agreed to in writing, software
-distributed under the License is distributed on an "AS IS" BASIS,
-WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-See the License for the specific language governing permissions and
-limitations under the License.
-
+3. **Ingress/Gateway/...**: Use an ingress-controller of your choice (for traffic management inside the cluster), or even Gateway API to distribute traffic through HTTP/TCP Routes. All such implementations are dependent on Kubernetes Service of type LoadBalancer and our controller seamlessly adds the ExternalIP traffic routing to the load balancer service pods.
